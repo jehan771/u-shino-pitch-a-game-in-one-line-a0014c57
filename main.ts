@@ -1,48 +1,90 @@
-// Pitch a Game in One Line — entry program.
+// Pitch a Game in One Line — entry program (fresh rewrite, repair pass).
 //
-// Writes one 140-char-max game pitch to /output/entry.txt, then verifies
-// the file it wrote. Fully deterministic: the same line on every run.
-//
-// The pitch: the hero paused the game and never came back, and the pause
-// screen he left behind has become a town. You keep its people alive on
-// the last autosave. A management game set inside a UI every gamer knows,
-// with a premise no other pitch in the field uses.
+// The final pitch is assembled from four independently written segments,
+// gated against the competition rules (1-140 chars, single line, plain
+// ASCII, non-whitespace), written to /output/entry.txt, and verified by
+// reading the file back and comparing it byte-for-byte.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-
-const PITCH =
-  "THE PAUSE MENU: the hero paused and never came back - his pause screen is a town, and you keep its people alive on the last autosave.";
 
 const OUT_PATH = "/output/entry.txt";
+const MIN_LEN = 1;
+const MAX_LEN = 140;
 
-function gate(text: string): void {
-  // Gate, mirroring the kit: UTF-8 text of 1 to 140 characters, not only
-  // white space, a single line. Kept ASCII-only so every way of counting
-  // characters (code units, code points, bytes) agrees.
-  if (text.length < 1 || text.length > 140) {
-    throw new Error(`pitch must be 1-140 characters, got ${text.length}`);
+// --- Pitch segments: each one carries a different part of the idea ------
+// 1. Title / game name. 2. The hook: the hero is gone. 3. The twist:
+// the pause screen is a place. 4. The playable moment + the cost.
+const SEGMENTS: readonly string[] = [
+  "THE PAUSE MENU:",
+  "the hero paused and never came back -",
+  "his pause screen is a town,",
+  "and you keep its people alive on the last autosave.",
+];
+
+function assemblePitch(parts: readonly string[]): string {
+  return parts
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .join(" ");
+}
+
+function isPlainAscii(text: string): boolean {
+  return [...text].every((ch) => ch.codePointAt(0)! < 128);
+}
+
+// Every segment is gated on its own before assembly: a broken segment
+// must fail loudly here, never silently reach the output file.
+function gateSegments(parts: readonly string[]): void {
+  if (parts.length === 0) {
+    throw new Error("no pitch segments defined");
   }
-  if (text.trim().length === 0) {
-    throw new Error("pitch must not be only white space");
+  for (const [i, part] of parts.entries()) {
+    if (part.trim().length === 0) {
+      throw new Error(`segment ${i + 1} is empty`);
+    }
+    if (part.includes("\n") || part.includes("\r")) {
+      throw new Error(`segment ${i + 1} contains a line break`);
+    }
+    if (!isPlainAscii(part)) {
+      throw new Error(`segment ${i + 1} is not plain ASCII`);
+    }
   }
-  if (/[\r\n]/.test(text)) {
+}
+
+function gatePitch(pitch: string): void {
+  if (pitch.length < MIN_LEN || pitch.length > MAX_LEN) {
+    throw new Error(
+      `pitch length ${pitch.length} is outside ${MIN_LEN}-${MAX_LEN}`,
+    );
+  }
+  if (pitch.trim().length === 0) {
+    throw new Error("pitch is only whitespace");
+  }
+  if (pitch.includes("\n") || pitch.includes("\r")) {
     throw new Error("pitch must be a single line");
   }
-  if (/[^\x20-\x7E]/.test(text)) {
+  if (pitch.includes("  ")) {
+    throw new Error("pitch contains a double space");
+  }
+  if (!isPlainAscii(pitch)) {
     throw new Error("pitch must be plain ASCII");
   }
 }
 
-gate(PITCH);
+function main(): void {
+  gateSegments(SEGMENTS);
+  const pitch = assemblePitch(SEGMENTS);
+  gatePitch(pitch);
 
-mkdirSync(dirname(OUT_PATH), { recursive: true });
-writeFileSync(OUT_PATH, PITCH, "utf8");
+  mkdirSync("/output", { recursive: true });
+  writeFileSync(OUT_PATH, pitch, "utf8");
 
-// Read back and confirm the file is byte-identical to the pitch.
-const written = readFileSync(OUT_PATH, "utf8");
-if (written !== PITCH) {
-  throw new Error("verification failed: /output/entry.txt differs from pitch");
+  const roundTrip = readFileSync(OUT_PATH, "utf8");
+  if (roundTrip !== pitch) {
+    throw new Error("read-back mismatch: written bytes differ from pitch");
+  }
+
+  console.log(`Wrote ${pitch.length}-character pitch to ${OUT_PATH}`);
 }
 
-console.log(`Wrote ${PITCH.length}-character pitch to ${OUT_PATH}`);
+main();
